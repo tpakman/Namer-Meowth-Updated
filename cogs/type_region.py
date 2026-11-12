@@ -512,7 +512,7 @@ class TypeRegionPings(commands.Cog):
     # ------------------------------------------------------------------
     # p!rp / p!regionpings
     # ------------------------------------------------------------------
-    @commands.group(name="rp", aliases=["regionpings", "regionping"], invoke_without_command=True)
+    @commands.group(name="rp", aliases=["regionpings", "regionping", "questpings", "qp"], invoke_without_command=True)
     async def region_pings_command(self, ctx, *, args: str = None):
         """Manage your region pings for this server.
 
