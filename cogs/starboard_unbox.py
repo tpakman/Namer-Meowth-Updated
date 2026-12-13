@@ -266,7 +266,7 @@ class StarboardUnbox(commands.Cog):
             except ValueError:
                 pass
 
-        label = "Milestone Reward" if is_milestone else "Rare Unbox"
+        label = "Milestone Reward" if is_milestone else "Unbox"
         if title_parts:
             embed.title = f"{Emojis.GIFTBOX} " + " ".join(title_parts) + f" {label} Detected {Emojis.GIFTBOX}"
         else:
