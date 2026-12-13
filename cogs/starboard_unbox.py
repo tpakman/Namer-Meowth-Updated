@@ -493,4 +493,192 @@ class StarboardUnbox(commands.Cog):
                     unboxed_by_id = await self.get_unboxed_by_user(original_message)
 
                 except ValueError:
-   
+                    await ctx.reply(f"❌ Invalid message ID: `{input_data.strip()}`", mention_author=False)
+                    return
+                except Exception as e:
+                    await ctx.reply(f"❌ Error fetching message: {str(e)}", mention_author=False)
+                    return
+            else:
+                await ctx.reply("❌ Please provide a valid message ID or reply to a message.", mention_author=False)
+                return
+
+        # Parse unbox message
+        pokemon_list = self.parse_poketwo_unbox_message(original_message, unboxed_by_id)
+
+        if not pokemon_list:
+            await ctx.reply("❌ Invalid message format. Please make sure it's a proper Poketwo box opening message.", mention_author=False)
+            return
+
+        # Check which Pokemon meet starboard criteria
+        qualifying_pokemon = []
+        all_pokemon_data = []
+
+        for pokemon_data in pokemon_list:
+            all_pokemon_data.append(pokemon_data)
+
+            if self.meets_starboard_criteria(pokemon_data):
+                qualifying_pokemon.append(pokemon_data)
+
+        # Send results to DMs
+        try:
+            dm_channel = await ctx.author.create_dm()
+
+            # Send summary embed
+            summary_embed = discord.Embed(
+                title="📬 Box Check Results",
+                description=f"Found **{len(all_pokemon_data)}** Pokemon total",
+                color=EMBED_COLOR,
+                timestamp=datetime.utcnow()
+            )
+            summary_embed.add_field(
+                name="✅ Qualifying Pokemon",
+                value=f"{len(qualifying_pokemon)} Pokemon meet starboard criteria" if qualifying_pokemon else "None meet criteria",
+                inline=False
+            )
+            summary_embed.add_field(
+                name="📊 Criteria",
+                value=f"✨ Shiny\n{Emojis.GIGANTAMAX} Gigantamax\n📈 IV ≥ {HIGH_IV_THRESHOLD}%\n📉 IV ≤ {LOW_IV_THRESHOLD}%",
+                inline=False
+            )
+
+            if original_message.guild:
+                summary_embed.add_field(
+                    name="📍 Server",
+                    value=original_message.guild.name,
+                    inline=True
+                )
+
+            await dm_channel.send(embed=summary_embed)
+
+            # Send all Pokemon details
+            if pokemon_list:
+                all_pokemon_embed = discord.Embed(
+                    title="📋 All Pokemon Found",
+                    color=EMBED_COLOR,
+                    timestamp=datetime.utcnow()
+                )
+
+                pokemon_details = []
+                for pokemon_data in pokemon_list:
+                    gender_emoji = get_gender_emoji(pokemon_data.get('gender'))
+                    pokemon_display = f"{pokemon_data['pokemon_name']} {gender_emoji}" if gender_emoji else pokemon_data['pokemon_name']
+
+                    shiny_indicator = "✨" if pokemon_data['is_shiny'] else ""
+                    gigantamax_indicator = f"{Emojis.GIGANTAMAX}" if pokemon_data['is_gigantamax'] else ""
+                    indicators = f" {shiny_indicator} {gigantamax_indicator}".strip()
+
+                    pokemon_details.append(
+                        f"**{pokemon_display}**{f' {indicators}' if indicators else ''}\n"
+                        f"Level {pokemon_data['level']} • IV: {self.format_iv(pokemon_data['iv'])}"
+                    )
+
+                all_pokemon_embed.description = "\n".join(pokemon_details)
+                await dm_channel.send(embed=all_pokemon_embed)
+
+            # Send individual embeds for qualifying Pokemon
+            if qualifying_pokemon:
+                await dm_channel.send("**✅ Qualifying Pokemon Details:**")
+
+                for pokemon_data in qualifying_pokemon:
+                    embed = self.create_unbox_embed(pokemon_data, original_message)
+                    view = create_jump_button_view(original_message)
+                    await dm_channel.send(embed=embed, view=view)
+
+            # Send result message in the server
+            if not qualifying_pokemon:
+                pokemon_summary = []
+                for pokemon_data in all_pokemon_data:
+                    gender_emoji = get_gender_emoji(pokemon_data.get('gender'))
+                    pokemon_display = f"{pokemon_data['pokemon_name']} {gender_emoji}" if gender_emoji else pokemon_data['pokemon_name']
+                    pokemon_summary.append(f"**{pokemon_display}** (Level {pokemon_data['level']}, {self.format_iv(pokemon_data['iv'])})")
+
+                summary_text = "\n".join(pokemon_summary) if pokemon_summary else "No Pokemon found"
+                await ctx.reply(
+                    f"✅ Results sent to your DMs!\n\n"
+                    f"❌ No Pokemon meet starboard criteria.\n"
+                    f"**Found Pokemon:**\n{summary_text}\n"
+                    f"**Criteria:** Shiny, Gigantamax, or IV ≥{HIGH_IV_THRESHOLD}% or ≤{LOW_IV_THRESHOLD}%",
+                    mention_author=False
+                )
+            else:
+                # Send to starboard if in a guild
+                if original_message.guild:
+                    await self.send_to_starboard_channels(original_message.guild, qualifying_pokemon, original_message)
+
+                # Create summary for server reply
+                summary_lines = []
+                for pokemon_data in qualifying_pokemon:
+                    criteria_met = []
+                    if pokemon_data['is_shiny']:
+                        criteria_met.append("✨ Shiny")
+                    if pokemon_data['is_gigantamax']:
+                        criteria_met.append(f"{Emojis.GIGANTAMAX} Gigantamax")
+                    try:
+                        iv_value = float(pokemon_data['iv'])
+                        if iv_value >= HIGH_IV_THRESHOLD:
+                            criteria_met.append(f"📈 High IV ({pokemon_data['iv']}%)")
+                        elif iv_value <= LOW_IV_THRESHOLD:
+                            criteria_met.append(f"📉 Low IV ({pokemon_data['iv']}%)")
+                    except (TypeError, ValueError):
+                        pass
+
+                    criteria_text = ", ".join(criteria_met)
+                    gender_emoji = get_gender_emoji(pokemon_data.get('gender'))
+                    pokemon_display = f"{pokemon_data['pokemon_name']} {gender_emoji}" if gender_emoji else pokemon_data['pokemon_name']
+                    summary_lines.append(f"**{pokemon_display}** - {criteria_text}")
+
+                summary_text = "\n".join(summary_lines)
+                await ctx.reply(
+                    f"✅ {len(qualifying_pokemon)} Pokemon sent to your DMs and starboard!\n"
+                    f"{summary_text}",
+                    mention_author=False
+                )
+
+        except discord.Forbidden:
+            await ctx.reply("❌ Couldn't send you DMs. Please enable DMs from server members and try again.", mention_author=False)
+
+    @unbox_check_command.error
+    async def unbox_check_error(self, ctx, error):
+        if isinstance(error, commands.MissingPermissions):
+            await ctx.reply("❌ You need administrator permissions to use this command.", mention_author=False)
+        else:
+            print(f"Unexpected error in unboxcheck: {error}")
+            await ctx.reply("❌ An unexpected error occurred. Please try again.", mention_author=False)
+
+    @commands.Cog.listener()
+    async def on_message(self, message):
+        """Listen for Poketwo box opening messages"""
+        if message.author.id != POKETWO_USER_ID:
+            return
+
+        # Check if it's a box opening message
+        if not message.embeds:
+            return
+
+        # Skip anything that isn't a box opening or milestone reward
+        if get_message_type(message.embeds[0].title) is None:
+            return
+
+        # Get unboxed user
+        unboxed_by_id = await self.get_unboxed_by_user(message)
+        pokemon_list = self.parse_poketwo_unbox_message(message, unboxed_by_id)
+
+        if not pokemon_list:
+            return
+
+        # Filter Pokemon that meet criteria (handles unknown '?' IV from milestone rewards)
+        qualifying_pokemon = [p for p in pokemon_list if self.meets_starboard_criteria(p)]
+
+        if qualifying_pokemon:
+            await self.send_to_starboard_channels(message.guild, qualifying_pokemon, message)
+
+async def setup(bot):
+    cog = StarboardUnbox(bot)
+
+    box_check_context_menu = app_commands.ContextMenu(
+        name="Box Check",
+        callback=cog.box_check_context_callback
+    )
+    bot.tree.add_command(box_check_context_menu)
+
+    await bot.add_cog(cog)
